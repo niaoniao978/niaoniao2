@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>断肢 - 完整修正版</title>
+    <style>
+        /* --- 全局基础 --- */
+        body { margin: 0; background-color: #000; display: flex; justify-content: center; align-items: center; height: 100vh; overflow: hidden; color: white; user-select: none; font-family: "Songti SC", "SimSun", serif; cursor: crosshair; }
+        #game-stage { width: 1280px; height: 720px; position: relative; background-color: #0a0a0a; box-shadow: 0 0 120px rgba(0,0,0,1); overflow: hidden; border: 1px solid #222; }
+
+        /* ================= 视觉层 (背景动态升级) ================= */
+        #background { 
+            width: 100%; height: 100%; position: absolute; top:0; left:0; 
+            background-size: cover; background-position: center; 
+            transition: background-image 1s ease-in-out; 
+            z-index: 1; 
+            /* ✨ 新增：背景缓慢浮动动画 */
+            animation: bg-float 20s infinite alternate ease-in-out;
+        }
+        @keyframes bg-float {
+            0% { transform: scale(1.05) translate(0, 0); }
+            50% { transform: scale(1.1) translate(-15px, -5px); }
+            100% { transform: scale(1.05) translate(5px, 5px); }
+        }
+
+        /* 粒子系统 */
+        #dust-container { position: absolute; top:0; left:0; width:100%; height:100%; z-index: 2; pointer-events: none; }
+        .dust-particle { position: absolute; background: rgba(255,255,255,0.5); border-radius: 50%; animation: floatUp linear infinite; }
+        @keyframes floatUp { 0% { transform: translateY(0) translateX(0); opacity: 0; } 50% { opacity: 0.6; } 100% { transform: translateY(-150px) translateX(30px); opacity: 0; } }
+        
+        #flower-container { position: absolute; top:-20%; left:0; width:100%; height:120%; z-index: 3; pointer-events: none; display: none; }
+        .flower-petal { position: absolute; background: #fff; width: 10px; height: 10px; border-radius: 50% 0 50% 0; opacity: 0.8; box-shadow: 0 0 5px rgba(255,255,255,0.5); animation: falling linear infinite; }
+        @keyframes falling { to { transform: translateY(800px) rotate(720deg) translateX(50px); } }
+        
+        #madness-container { position: absolute; top:0; left:0; width:100%; height:100%; z-index: 4; pointer-events: none; display: none; }
+        .mad-dot { position: absolute; border-radius: 50%; background: black; box-shadow: 0 0 5px red; animation: heavy-flicker 0.1s infinite alternate; }
+        @keyframes heavy-flicker { 0% { background: #000; opacity: 0.5; transform: scale(1); } 100% { background: #800; opacity: 1; transform: scale(1.8); box-shadow: 0 0 15px red; } }
+
+        #character { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); height: 95%; transition: opacity 0.6s, transform 2s ease-in-out; opacity: 0; z-index: 5; pointer-events: none; filter: drop-shadow(0 0 10px rgba(0,0,0,0.5)); }
+        .breathing { animation: breathe-anim 5s infinite ease-in-out; }
+        @keyframes breathe-anim { 0%, 100% { transform: translateX(-50%) scale(1); } 50% { transform: translateX(-50%) scale(1.02); }}
+        .zoomed { transform: translateX(-50%) scale(1.4) translateY(10%) !important; }
+
+        #noise-overlay { position: absolute; top:0; left:0; width:100%; height:100%; z-index: 6; pointer-events: none; opacity: 0.15; background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.7' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)' opacity='1'/%3E%3C/svg%3E"); }
+        #vignette { position: absolute; top:0; left:0; width:100%; height:100%; z-index: 8; pointer-events: none; background: radial-gradient(circle, rgba(0,0,0,0) 40%, rgba(0,0,0,1) 140%); }
+
+        #glitch-screen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 100; background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)' opacity='1'/%3E%3C/svg%3E"); background-color: rgba(0,0,0,0.9); opacity: 0; pointer-events: none; }
+        .glitch-active { animation: glitch-flash 0.2s steps(2) forwards; }
+        @keyframes glitch-flash { 0% { opacity: 0; filter: invert(0); } 20% { opacity: 1; filter: invert(1); } 40% { opacity: 0.5; transform: translateX(10px); } 60% { opacity: 1; filter: invert(0); } 100% { opacity: 0; } }
+
+        /* ================= UI 层 ================= */
+        #system-menu { position: absolute; top: 20px; right: 20px; z-index: 100; display: none; gap: 10px; background: rgba(0, 0, 0, 0.6); padding: 10px 20px; border-radius: 50px; backdrop-filter: blur(4px); border: 1px solid rgba(255,255,255,0.2); }
+        .sys-btn { background: transparent; color: #ccc; border: none; font-size: 16px; font-family: "Songti SC", serif; cursor: pointer; transition: 0.3s; letter-spacing: 2px; font-weight: bold; }
+        .sys-btn:hover { color: #ff6666; text-shadow: 0 0 8px rgba(255, 0, 0, 0.5); }
+
+        #ui-layer { position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%); width: 1100px; height: 220px; z-index: 10; display: none; }
+        #textbox { width: 100%; height: 100%; background-image: url("data:image/svg+xml,%3Csvg width='100%25' height='100%25' viewBox='0 0 600 150' xmlns='http://www.w3.org/2000/svg'%3E%3Cstyle%3Epath%7Bfill:none;stroke:rgba(255,255,255,0.15);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;%7D%3C/style%3E%3Cpath d='M550,-10 L520,40 L540,60 L510,90' /%3E%3Cpath d='M520,40 L490,50' /%3E%3Cpath d='M40,160 L60,120 L45,100 L70,90' opacity='0.7'/%3E%3C/svg%3E"), url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.1'/%3E%3C/svg%3E"), linear-gradient(to bottom, rgba(40,35,30,0.9), rgba(20,15,10,0.95)); border-radius: 25px; border: 2px solid rgba(140, 120, 90, 0.5); box-shadow: inset 0 0 30px rgba(0,0,0,0.8), 0 10px 30px rgba(0,0,0,0.6); padding: 30px 50px; box-sizing: border-box; position: relative; cursor: pointer; }
+        #name-tag { font-size: 26px; color: #cbbba0; font-weight: bold; margin-bottom: 15px; letter-spacing: 2px; text-shadow: 2px 2px 4px #000; }
+        #dialogue-text { font-size: 22px; line-height: 1.7; color: #eaddca; letter-spacing: 1px; text-shadow: 1px 1px 2px #000; }
+
+        #title-screen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 50; display: flex; flex-direction: column; justify-content: center; align-items: center; background: rgba(0,0,0,0.4); backdrop-filter: blur(2px); }
+        #game-title { font-size: 80px; color: #eaddca; font-weight: bold; margin-bottom: 10px; text-shadow: 0 0 20px rgba(0,0,0,0.8), 4px 4px 0px rgba(50,0,0,0.8); letter-spacing: 10px; animation: floatTitle 4s infinite ease-in-out; }
+        #game-subtitle { font-size: 24px; color: #888; margin-bottom: 60px; letter-spacing: 5px; text-transform: uppercase; }
+        .title-btn { background: transparent; border: 1px solid rgba(140, 120, 90, 0.5); color: #cbbba0; padding: 15px 50px; font-size: 20px; font-family: "Songti SC", serif; margin: 10px; cursor: pointer; width: 250px; transition: 0.3s; }
+        .title-btn:hover { background: rgba(140, 120, 90, 0.3); color: #fff; border-color: #fff; }
+        @keyframes floatTitle { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
+
+        #log-window { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 60; background: rgba(0,0,0,0.85); display: none; flex-direction: column; align-items: center; padding-top: 50px; }
+        #log-content { width: 70%; height: 70%; overflow-y: auto; border: 1px solid #444; padding: 30px; color: #aaa; font-size: 18px; line-height: 1.8; }
+        #log-close { margin-top: 20px; border: 1px solid #666; background: transparent; color: #fff; padding: 10px 30px; cursor: pointer; }
+        .log-entry { margin-bottom: 15px; border-bottom: 1px dashed #333; padding-bottom: 10px; }
+        .log-name { color: #8a6d3b; font-weight: bold; margin-right: 10px; }
+        #notification { position: absolute; top: -50px; left: 50%; transform: translateX(-50%); background: rgba(140, 120, 90, 0.9); padding: 10px 40px; color: #000; font-weight: bold; z-index: 100; transition: top 0.5s; border-radius: 0 0 10px 10px; }
+        
+        #click-effects-layer { position: absolute; top:0; left:0; width:100%; height:100%; z-index: 15; pointer-events: none; }
+        .click-ripple { position: absolute; width: 20px; height: 20px; border-radius: 50%; border: 2px solid rgba(255, 250, 240, 0.7); background: rgba(255, 250, 240, 0.2); transform: translate(-50%, -50%); animation: ripple-anim 0.6s ease-out forwards; }
+        @keyframes ripple-anim { to { transform: translate(-50%, -50%) scale(8); opacity: 0; border-width: 0px;} }
+        #choices-layer { position: absolute; top:0; left:0; width:100%; height:100%; background: rgba(0,0,0,0.8); backdrop-filter: blur(5px); display: none; flex-direction: column; justify-content: center; align-items: center; gap: 25px; z-index: 20; }
+        .choice-btn { background: transparent; border: 2px solid rgba(140, 120, 90, 0.6); color: rgba(234, 221, 202, 0.9); padding: 18px 60px; font-size: 20px; cursor: pointer; transition: all 0.3s ease; font-family: "Songti SC", serif; width: 600px; text-align: center; border-radius: 50px; }
+        .choice-btn:hover { background: rgba(140, 120, 90, 0.8); color: #000; border-color: #fff; transform: scale(1.02); }
+    </style>
+</head>
+<body>
+
+<div id="game-stage">
+    <audio id="bgm-player" loop></audio>
+    <audio id="amb-player" loop></audio>
+    <audio id="sfx-player"></audio>
+
+    <div id="background"></div>
+    <div id="dust-container"></div>
+    <div id="flower-container"></div>
+    <div id="madness-container"></div>
+    <img id="character" class="breathing" src="" alt="Character">
+    <div id="noise-overlay"></div>
+    <div id="vignette"></div>
+    <div id="glitch-screen"></div>
+
+    <div id="title-screen">
+        <div id="game-title">断肢</div>
+        <div id="game-subtitle">Amputation - The Visual Novel</div>
+        <button class="title-btn" onclick="startGame()">开始游戏</button>
+        <button class="title-btn" onclick="loadGame(true)">读取存档</button>
+    </div>
+
+    <div id="system-menu">
+        <button class="sys-btn" onclick="showLog(event)">回想</button><span>|</span>
+        <button class="sys-btn" onclick="saveGame(event)">存档</button><span>|</span>
+        <button class="sys-btn" onclick="loadGame(false, event)">读档</button>
+    </div>
+
+    <div id="ui-layer">
+        <div id="textbox" onclick="nextStep()">
+            <div id="name-tag"></div>
+            <div id="dialogue-text"></div>
+        </div>
+    </div>
+    
+    <div id="click-effects-layer"></div>
+    <div id="choices-layer"></div>
+    <div id="log-window"><h2>剧情回想</h2><div id="log-content"></div><button id="log-close" onclick="closeLog()">关闭</button></div>
+    <div id="notification">存档成功</div>
+</div>
+
+<script>
+    // ==========================================
+    // 📖 完整版剧本 (Fixed Script)
+    // ==========================================
+    const script = [
+        // [0] 序幕
+        {
+            bg: "url('1.png')", 
+            bgm: "music1.mp3", 
+            amb: "wind.wav",
+            sceneType: "day", 
+            charImg: "girlsitting.png",
+            name: "旁白", text: "第一次见到武内小百合，是在公园的长椅上。"
+        },
+        { name: "旁白", text: "那是春季的一个晴天，樱花正盛放的时刻，我在赏樱的途中看到了她。" },
+        { sound: "wind.wav", name: "旁白", text: "瓷白的肌肤、乌黑的长发、纯白的衣裙上沾了一片被风吹落的花瓣……" },
+        { zoom: true, name: "旁白", text: "她的发丝与衣服上的薄纱一起随着微风轻轻翻飞着。她的瞳仁映射出太阳的光，像玻璃珠一般闪烁着。" },
+        { name: "旁白", text: "她那样安静地坐着，像是在给写生的学生做人体模特一般，一动不动。" },
+        { amb: "cicada.wav", zoom: false, name: "阿平", text: "（原本只是惊鸿一瞥，然而我的视线逐渐无法再从她身上移开……）" },
+        { name: "旁白", text: "赏樱自然是没有去成。我打发了朋友之后，就小心翼翼地坐在她对面的长椅上，一整天都在看着她。" },
+        { name: "旁白", text: "就那样坐着，人偶一般纹丝不动，但又却美得如此惊心动魄。" },
+        
+        // [8] 内心
+        { bg: "url('3.png')", amb: "", hideChar: true, name: "旁白", text: "直到天色渐晚，我不得不出发回家，她也依旧坐在那张长椅上，一动不动。" },
+        { sound: "heartbeat.wav", name: "阿平", text: "（那晚我第一次失眠，头脑中逐渐被她填满……）" },
+        { name: "阿平", text: "（我的心脏像被蚂蚁啃噬着一般，因见不到她而瘙痒难耐。）" },
+        { name: "阿平", text: "（她会回家吗？她什么时候回家呢？一想到她有可能因为归家而移动，我就没来由地感到一阵痛苦。）" },
+
+        // [12] 第二幕
+        { bg: "url('1.png')", amb: "wind.wav", charImg: "girlsitting.png", sceneType: "day", name: "旁白", text: "隔天我简单梳洗之后便马不停蹄地前往公园。" },
+        { name: "旁白", text: "她果然坐在那里，希腊雕塑一般，忧郁地目视前方，一动不动。" },
+        { name: "旁白", text: "在我壮着胆子的询问之下，我知道了她的名字叫武内小百合。她告诉我，她与父亲一同居住。" },
+        { name: "阿平", text: "（像小百合这样年轻又美丽的女性，居然没有和男朋友同居……这个事实让我在惊讶之余也兴奋不已。）" },
+        { name: "旁白", text: "于是就这样，在整个樱花季，我每天都会前往公园与小百合约会。" },
+        { name: "旁白", text: "是的，约会。我一厢情愿地把这项活动称作约会，不过在我试探性地对小百合说出这个想法时，她也并没有表现得特别抵触。" },
+        { zoom: true, name: "旁白", text: "事实上，她根本没有对此做出什么反应。她只是一如既往地目视着前方，像大理石一般平静无波。" },
+        { name: "友人", text: "“阿平你真的很奇怪钦，居然会喜欢上那种完全不动的女人。”" },
+        { zoom: false, name: "旁白", text: "朋友曾经对我发出过这样的疑问。似乎对他们来说，小百合那样一动不动、对外界毫无反应的雕塑一般的行为很是吓人。" },
+        { name: "阿平", text: "“你们根本不懂欣赏。”" },
+        { name: "阿平", text: "（在我看来，小百合正是因为她的绝对静止而显得尤为可爱。）" },
+        { name: "阿平", text: "（但是，但是……）" },
+        
+        // [24] 选项点 (✅ 修复了跳转索引)
+        {
+            type: "choice",
+            choices: [ { text: "看向她的双腿", jumpTo: 25 } ] // 跳转到下一句
+        },
+        
+        // [25]
+        { zoom: true, name: "旁白", text: "我的视线常常在小百合的双腿上流连。" },
+        { name: "阿平", text: "（我想象着小百合隐于纯白的裙摆之后的双腿，勾勒着大腿上的肌肉与小腿上的肌腱……）" },
+        { sound: "glitch.wav", name: "阿平", text: "（一想到那样完美的双腿开始行走，我就感到痛苦不堪。）" },
+        { name: "阿平", text: "（那本该是一双仅适合摆在博物馆的展台里，供人观赏的双腿。）" },
+
+        // [29] 第三幕
+        { bg: "url('3.png')", amb: "", hideChar: true, name: "旁白", text: "随着樱花的凋零，小百合也一并消失了。" },
+        { name: "旁白", text: "那段时间于我而言与生活在地狱简直别无二致。我脑海中塞满了小百合在公园中的种种场景。" },
+        { name: "阿平", text: "（她那不变的美丽会不会因为意外而改变呢？她的美丽如何才能永不变质呢？）" },
+        { name: "旁白", text: "我拼尽全力地思考着。我逐渐无心学习，也渐渐地与朋友们疏远了。" },
+        { bg: "url('1.png')", bgm: "music1.mp3", amb: "cicada.wav", sceneType: "day", charImg: "girlsitting.png", name: "友人", text: "“喂，阿平，你快去看看啊，小百合她回来了！就在那个公园里！”" },
+        { name: "旁白", text: "听到这个消息，我挣扎着爬出了卧室，拜托朋友将我放上轮椅之后推着我快速前往公园。" },
+        { name: "友人", text: "“不过，小百合同以往有一点不一样……你自己看就知道了。”" },
+        { name: "阿平", text: "（啊，我的小百合，你究竟会变成什么样呢？）" },
+        { name: "旁白", text: "等到了公园，我终于见到了我日思夜想的小百合。" },
+        { name: "旁白", text: "她已经换上了夏装，一只蜜蜂也仿佛被她的美貌迷住似地流连在她的身边。" },
+        { name: "阿平", text: "“啊，我的小百合。”" },
+        { name: "旁白", text: "我流出泪水来。朋友把我从轮椅上抱下来，轻轻地放在她对面的长椅上。" },
+        { name: "阿平", text: "（小百合还是那么美丽，尽管已经入夏，她的脸上却并没有因为这闷热的天气流下一滴汗水……）" },
+        { name: "阿平", text: "（似乎一切都没有改变，然而，然而……）" },
+        
+        // [43] 惊吓转折
+        { bgm: "music2.mp3", sound: "shock.mp3", glitch: true, charImg: "girlnolegs.png", name: "阿平", text: "（我瞪大了眼睛。）" },
+        { zoom: true, name: "阿平", text: "（小百合穿着短裤的白皙的大腿下方……只有两个圆润整齐的切面，其余的什么也没有。）" },
+        { name: "阿平", text: "（她的双腿就这样不翼而飞了。）" },
+
+        // [46] 父亲
+        { name: "旁白", text: "这时我才注意到她身边也摆着一张同我一模一样的轮椅。" },
+        { name: "小百合", text: "“这是我的父亲。”" },
+        { name: "旁白", text: "小百合缓缓开口介绍着坐在她身边的那个男人。" },
+        { name: "父亲", text: "“不必在意我……听说你对小女十分着迷，因此我纠结一番后还是带着她来了这个公园。”" },
+        { name: "父亲", text: "（声音细若蚊呐）“你快把她带走吧……”" },
+        { zoom: true, sound: "heartbeat.wav", name: "阿平", text: "（我无心去听他的呢喃，我的视线无法从小百合的双腿上离开。）" },
+        { name: "阿平", text: "（小百合双腿上的断面……在阳光的照耀下，我竟很快觉得那断面也自有其美丽之处。）" },
+        { sound: "crack.wav", name: "阿平", text: "（那是两块圆润光滑的切面，如同制作到一半的石膏像一般，苍白、羸弱，有着一种永恒的美感。）" },
+        { bg: "url('3.png')", amb: "", sceneType: "dark", glitch: true, name: "内心", text: "是的，小百合的双腿不适合行走，与其任由它们长在她的身体上履行那不得不履行的职能，不如切掉更好。" },
+        { name: "内心", text: "小百合的断肢，现在想必正摆在她家中的某一处，被玻璃罩精心罩住，供她的父亲观赏吧。" },
+        { bg: "url('1.png')", amb: "cicada.wav", sceneType: "day", charImg: "girlnolegs.png", name: "阿平", text: "“喂，独自霸占小百合的双腿，未免也太过自私了吧，你明天快点把小百合的双腿拿来给我看！”" },
+        { name: "旁白", text: "那瘦高的男人忙不迭地冲我陪着笑点着头。而小百合依旧平静地目视着前方，维持着她永恒的美丽。" },
+
+        // [58] 争吵
+        { name: "阿平", text: "“喂，你干嘛一脸苦相啊。”回家的路上，我有些不悦地质问朋友。" },
+        { name: "友人", text: "“不，阿平你不觉得吗，小百合那赤裸的断面实在是有点恶心啊……”" },
+        { name: "友人", text: "“说实话，看你那么一脸痴迷地盯着看，我都有点想吐了。”" },
+        { sound: "shock.mp3", name: "阿平", text: "“够了，你根本就不懂！”" },
+        { name: "阿平", text: "“只有将双腿和身体分开，小百合的美丽才会达到真正的永恒！”" },
+        { name: "友人", text: "“疯了！你和小百合的父亲，你们都是疯子！变态！”" },
+        { bg: "url('3.png')", hideChar: true, name: "旁白", text: "友人这么大叫着跑掉了。我已决定不再与他这类不懂得美学的人争论。" },
+        { name: "旁白", text: "从这天开始我开始变得又能吃得下饭了。小百合的双腿被好好地单独保存在某处，不必再受到运动的伤害，这个认知无疑使我大为放松。" },
+        { name: "阿平", text: "（今晚的菜单是炒香肠片……）" },
+        { sound: "crack.wav", name: "阿平", text: "（我看着光滑的香肠切片，想到小百合。那么美，那么美的切面，这才是美学的真正奥义。）" },
+
+        // [68] 第六幕
+        { bg: "url('1.png')", bgm: "music1.mp3", amb: "wind.wav", sceneType: "day", charImg: "girlnolegs.png", name: "旁白", text: "次日友人还是按响了我家的门铃，并推着我出去见小百合。" },
+        { name: "旁白", text: "那个瘦高的男人果然如约带来了小百合被妥善保存的双腿过来。" },
+        { name: "旁白", text: "于是一整天，我便痴迷地盯着小百合双腿的切面与那对被保存在玻璃罩里，以干樱花装饰的双腿欣赏着。" },
+        { name: "阿平", text: "（这是美神的杰作，毋庸置疑的。不会再有磨损，不会再有消耗，它们被永远地保存在了最美丽的时刻。）" },
+        { bgm: "music2.mp3", zoom: true, name: "阿平", text: "（只是，只是……我的眼神慢慢地上移。）" },
+        { name: "阿平", text: "（小百合的双手，不，是她的双臂……我已经能看到无数昆虫曾盘旋着经过她那对美好的双臂。）" },
+        { sound: "glitch.wav", name: "阿平", text: "（我恐惧着那双手臂上会留下蚊虫叮咬的痕迹，哪怕最浅的一个瘢痕，都是我所不能接受的。）" },
+        { name: "阿平", text: "（没有双臂的小百合也许，不，是一定会比现在更美吧……）" },
+        { name: "阿平", text: "（就如同断臂的维纳斯那般，她的美丽在那时候才会成为真正的永恒。）" },
+
+        // [77] 终局
+        { bg: "url('2.png')", bgm: "music3.flac", amb: "room.wav", sceneType: "madness", hideChar: true, name: "旁白", text: "于是顾不得友人的极力阻止，我在夏末的傍晚跟着小百合和她的父亲来到了她的家。" },
+        { name: "旁白", text: "之后小百合又从公园里消失了，然而我却没有像父母所担心的那样开始茶饭不思。" },
+        { name: "旁白", text: "相反，我的身体开始一天天恢复，性格也重新变得开朗了起来。因为我知道，我所担心的已然消失不见，我已经捕捉到了那永恒的美好。" },
+        { name: "阿平", text: "“我回来了！”" },
+        { name: "旁白", text: "回到家甩出这句话后我便迫不及待地钻进我的卧室里。" },
+        { charImg: "girlmurdered.png", zoom: true, name: "旁白", text: "我的小百合就在那里，以不变的姿势迎接着我的到来。" },
+        { sound: "crack.wav", name: "阿平", text: "（是的，我不仅切下了小百合的手臂。）" },
+        { name: "阿平", text: "（那天在她的家中，我看着小百合因麻药而紧闭的双眸与她一滴血都没有流的平滑完美的手臂切面……）" },
+        { sound: "heartbeat.wav", name: "阿平", text: "（我突然感到小百合头颅与脏器的存在也让我实在难以忍受。）" },
+        { name: "阿平", text: "（她的脖颈只要存在于她的身体上一日，就有可能转动，而那样的转动，无论多么轻微，都有可能破坏她那静止的美丽。）" },
+        { sound: "glitch.wav", glitch: true, name: "阿平", text: "（我无法忍受，我无法忍受。良机已经交到了我的手里，我必须牢牢地把握。）" },
+        { name: "阿平", text: "“嗬嗬，小百合……”" },
+        { name: "旁白", text: "我看着房间内数十个被玻璃罩精心保护着的，属于小百合的，静止不动的，美丽的身体组织。" },
+        { zoom: true, name: "旁白", text: "小百合白皙的身体。我费了不少功夫才得到了她这副纯美的身躯。" },
+        { name: "阿平", text: "（所有的脏器都被挖空了，现在她的身体变得如同镂空的象牙雕一般，多了不少圆润精美的花纹。）" },
+        { name: "阿平", text: "“太美了，实在是太美了……”" },
+        { bg: "url('3.png')", amb: "", hideChar: true, name: "父亲", text: "（回忆）“不用担心腐烂的问题，到了春天她又会自动复原的。不过我想你很快也会对肢解感到厌烦的……”" },
+        { bg: "url('2.png')", amb: "room.wav", charImg: "girlmurdered.png", zoom: true, glitch: true, sceneType: "madness", name: "阿平", text: "“嗬嗬嗬，小百合，我是永远不会对你感到腻烦的。”" },
+        { name: "阿平", text: "“你有一整个冬天可以以这样精妙绝伦的形式与我作伴哦……”" },
+        { sound: "wind.wav", name: "阿平", text: "“我今天也感到无比幸福。”" },
+        { hideChar: true, bg: "#000", amb: "", bgm: "", name: "系统", text: "【剧终】 END" }
+    ];
+
+    // ================= 逻辑 (Logic) =================
+    let currentIndex = 0; let isTyping = false; let typingInterval; let fullText = ""; let gameStarted = false; let textLog = [];
+    
+    const uiLayer = document.getElementById('ui-layer');
+    const systemMenu = document.getElementById('system-menu');
+    const titleScreen = document.getElementById('title-screen');
+    const nameTag = document.getElementById('name-tag');
+    const dialogueText = document.getElementById('dialogue-text');
+    const characterImg = document.getElementById('character');
+    const bgDiv = document.getElementById('background');
+    const flowerContainer = document.getElementById('flower-container');
+    const madContainer = document.getElementById('madness-container');
+    const logWindow = document.getElementById('log-window');
+    const logContent = document.getElementById('log-content');
+    const notification = document.getElementById('notification');
+    const glitchScreen = document.getElementById('glitch-screen');
+    
+    const bgmPlayer = document.getElementById('bgm-player'); 
+    const ambPlayer = document.getElementById('amb-player'); 
+    const sfxPlayer = document.getElementById('sfx-player'); 
+
+    function startGame() {
+        gameStarted = true; titleScreen.style.display = "none"; uiLayer.style.display = "block"; systemMenu.style.display = "flex";
+        currentIndex = 0; textLog = []; renderScene();
+    }
+
+    function renderScene() {
+        const data = script[currentIndex];
+        if (data.jumpTo !== undefined && data.text === undefined) { currentIndex = data.jumpTo; renderScene(); return; }
+        if (data.type === "choice") { document.getElementById('choices-layer').style.display = "flex"; showChoices(data.choices); return; }
+
+        if (data.bg) {
+            if(data.bg.startsWith("#") || data.bg.startsWith("url")){
+                bgDiv.style.backgroundImage = data.bg;
+                if(data.bg.startsWith("#")) bgDiv.style.backgroundColor = data.bg;
+            }
+        }
+        
+        updateSceneEffects(data.sceneType);
+        
+        if (data.charImg) { characterImg.src = data.charImg; characterImg.style.opacity = 1; } 
+        else if (data.hideChar) { characterImg.style.opacity = 0; }
+
+        if (data.zoom) { characterImg.classList.add('zoomed'); } 
+        else { characterImg.classList.remove('zoomed'); }
+
+        if (data.bgm !== undefined) {
+            if(data.bgm === "") { bgmPlayer.pause(); }
+            else {
+                const currentSrc = decodeURIComponent(bgmPlayer.src.split('/').pop()); 
+                if (currentSrc !== data.bgm) { bgmPlayer.src = data.bgm; bgmPlayer.play().catch(e => console.log("Interact first")); }
+            }
+        }
+        if (data.amb !== undefined) { 
+            if (data.amb === "") { ambPlayer.pause(); } 
+            else {
+                const currentAmb = decodeURIComponent(ambPlayer.src.split('/').pop());
+                if (currentAmb !== data.amb) { ambPlayer.src = data.amb; ambPlayer.play().catch(e => console.log("Interact first")); }
+            }
+        }
+        if (data.sound) { sfxPlayer.src = data.sound; sfxPlayer.play().catch(e => console.log("Interact first")); }
+
+        if (data.glitch) {
+            glitchScreen.classList.remove('glitch-active');
+            void glitchScreen.offsetWidth; 
+            glitchScreen.classList.add('glitch-active');
+        }
+
+        nameTag.innerText = data.name; fullText = data.text; dialogueText.innerText = "";
+        addToLog(data.name, data.text);
+
+        let charIndex = 0; isTyping = true;
+        if (typingInterval) clearInterval(typingInterval);
+        typingInterval = setInterval(() => {
+            if (charIndex < fullText.length) { dialogueText.innerText += fullText.charAt(charIndex); charIndex++; }
+            else { clearInterval(typingInterval); isTyping = false; }
+        }, 50);
+    }
+
+    function nextStep() {
+        if (!gameStarted) return;
+        if (isTyping) { clearInterval(typingInterval); dialogueText.innerText = fullText; isTyping = false; return; }
+        if (currentIndex < script.length - 1) {
+            const nextData = script[currentIndex + 1];
+            if (nextData.type !== "choice") { currentIndex++; renderScene(); } 
+            else { currentIndex++; renderScene(); }
+        }
+    }
+
+    function showChoices(choices) {
+        const layer = document.getElementById('choices-layer'); layer.innerHTML = "";
+        choices.forEach(choice => {
+            const btn = document.createElement("button"); btn.className = "choice-btn"; btn.innerText = choice.text;
+            btn.onclick = (e) => { e.stopPropagation(); layer.style.display = "none"; currentIndex = choice.jumpTo; renderScene(); };
+            layer.appendChild(btn);
+        });
+    }
+
+    function addToLog(name, text) { textLog.push({name, text}); }
+    function showLog(e) {
+        if(e) e.stopPropagation(); logContent.innerHTML = "";
+        textLog.forEach(entry => {
+            const div = document.createElement("div"); div.className = "log-entry";
+            div.innerHTML = `<span class="log-name">${entry.name}:</span><span>${entry.text}</span>`;
+            logContent.appendChild(div);
+        });
+        logWindow.style.display = "flex"; setTimeout(() => logContent.scrollTop = logContent.scrollHeight, 10);
+    }
+    function closeLog() { logWindow.style.display = "none"; }
+
+    function saveGame(e) {
+        if(e) e.stopPropagation(); const saveData = { index: currentIndex, log: textLog, bgm: bgmPlayer.src, amb: ambPlayer.src }; 
+        localStorage.setItem('duanzhi_save', JSON.stringify(saveData));
+        notification.style.top = "0px"; setTimeout(() => { notification.style.top = "-50px"; }, 2000);
+    }
+
+    function loadGame(fromTitle, e) {
+        if(e) e.stopPropagation(); const saved = localStorage.getItem('duanzhi_save');
+        if (saved) {
+            const data = JSON.parse(saved); currentIndex = data.index; textLog = data.log || [];
+            gameStarted = true; titleScreen.style.display = "none"; uiLayer.style.display = "block"; systemMenu.style.display = "flex";
+            renderScene();
+            if(data.bgm) { bgmPlayer.src = data.bgm; bgmPlayer.play(); }
+            if(data.amb) { ambPlayer.src = data.amb; ambPlayer.play(); }
+        } else { alert("没有找到存档！"); }
+    }
+
+    function updateSceneEffects(type) {
+        flowerContainer.style.display = "none";
+        madContainer.style.display = "none";
+        
+        if (type === "day") { 
+            flowerContainer.style.display = "block"; 
+        } else if (type === "madness") { 
+            madContainer.style.display = "block"; 
+        }
+    }
+
+    function createDust() {const container = document.getElementById('dust-container'); for (let i=0;i<30;i++){const p=document.createElement('div');p.className='dust-particle';const size=Math.random()*3+1;p.style.width=`${size}px`;p.style.height=`${size}px`;p.style.left=`${Math.random()*100}%`;p.style.top=`${Math.random()*100}%`;p.style.animationDuration=`${Math.random()*20+10}s`;p.style.animationDelay=`-${Math.random()*20}s`;container.appendChild(p);}}
+    function createFlowers() {const container = document.getElementById('flower-container'); for (let i=0;i<60;i++){const p=document.createElement('div');p.className='flower-petal';p.style.left=`${Math.random()*100}%`;const scale=Math.random()*0.5+0.5;p.style.transform=`${scale}px rotate(${Math.random()*360}deg)`;p.style.animationDuration=`${Math.random()*10+5}s`;p.style.animationDelay=`-${Math.random()*10}s`;container.appendChild(p);}}
+    function createMadnessDots() {
+        const container = document.getElementById('madness-container'); 
+        for (let i=0;i<80;i++){ 
+            const p=document.createElement('div');
+            p.className='mad-dot';
+            const size=Math.random()*8+4; 
+            p.style.width=`${size}px`; p.style.height=`${size}px`;
+            const x = Math.random() * 100;
+            const y = Math.random() * 100;
+            p.style.left=`${x}%`; p.style.top=`${y}%`;
+            p.style.animationDelay=`-${Math.random()}s`;
+            container.appendChild(p);
+        }
+    }
+    
+    createDust(); createFlowers(); createMadnessDots();
+
+    const stage = document.getElementById('game-stage'); const clickLayer = document.getElementById('click-effects-layer');
+    stage.addEventListener('click', (e) => {
+        if (!gameStarted) return; 
+        if (e.target.tagName === 'BUTTON' || e.target.parentNode.id === 'system-menu') return;
+        
+        const rect = stage.getBoundingClientRect(); 
+        const x = e.clientX - rect.left; 
+        const y = e.clientY - rect.top;
+        
+        const ripple = document.createElement('div'); 
+        ripple.className = 'click-ripple'; 
+        ripple.style.left = `${x}px`; 
+        ripple.style.top = `${y}px`;
+        clickLayer.appendChild(ripple); 
+        
+        ripple.addEventListener('animationend', () => { ripple.remove(); });
+    });
+</script>
+
+</body>
+</html>
